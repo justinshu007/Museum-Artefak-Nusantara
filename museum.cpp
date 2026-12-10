@@ -313,7 +313,7 @@ int main() {
 
     std::vector<Vertex> objVertices;
     std::vector<unsigned int> objIndices;
-    if(!loadObj("kris.obj", objVertices, objIndices)){
+    if(!loadObj(R"(C:\Users\MyBook Hype AMD\Music\tugas_UAS\kris.obj)", objVertices, objIndices)){
         return -1;
     }
     Mesh mdlMesh(objVertices, objIndices);
@@ -329,7 +329,7 @@ int main() {
 
     int width, height, nrChannels;
     stbi_set_flip_vertically_on_load(true);
-    unsigned char *data = stbi_load("steel.jpg",&width,&height,&nrChannels,0);
+    unsigned char *data = stbi_load(R"(C:\Users\MyBook Hype AMD\Music\tugas_UAS\steel.jpg)",&width,&height,&nrChannels,0);
     if(data)
     {
         GLenum format = (nrChannels == 4)? GL_RGBA : GL_RGB;
