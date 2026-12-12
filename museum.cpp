@@ -8,6 +8,9 @@
 #include <string>
 #include <fstream>
 #include <sstream>
+#include "imgui.h"
+#include "imgui_impl_glfw.h"
+#include "imgui_impl_opengl3.h"
 
 #define STB_IMAGE_IMPLEMENTATION
 #include "stb_image.h"
@@ -24,6 +27,8 @@ glm::vec3 cameraFront = glm::vec3(0.0f,0.0f,-1.0f);
 glm::vec3 cameraUp = glm::vec3(0.0f,1.0f,0.0f);
 
 bool firstMouse = true;
+bool uiMode = false;
+bool tabPressed = false;
 float yaw = -90.0f;
 float pitch = 0.0f;
 float lastX = (float)SCR_WIDTH/2.0;
@@ -199,7 +204,23 @@ void framebuffer_size_callback(GLFWwindow* window, int width, int height) {
 void processInput(GLFWwindow *window) {
     if (glfwGetKey(window, GLFW_KEY_ESCAPE) == GLFW_PRESS)
         glfwSetWindowShouldClose(window, true);
-    
+    if (glfwGetKey(window, GLFW_KEY_TAB) == GLFW_PRESS) {
+        if (!tabPressed) {
+            uiMode = !uiMode;
+            tabPressed = true;
+
+            if (uiMode) {
+                glfwSetInputMode(window, GLFW_CURSOR, GLFW_CURSOR_NORMAL);
+            } else {
+                glfwSetInputMode(window, GLFW_CURSOR, GLFW_CURSOR_DISABLED);
+                firstMouse = true; // supaya kamera tidak loncat saat kembali dari UI
+            }
+        }
+    } else {
+        tabPressed = false;
+    }
+
+    if (uiMode) return; // pas di mode UI, tombol WASD/P/O tidak jalan
     float cameraSpeed = static_cast<float>(2.5 * deltaTime);
     if (glfwGetKey(window, GLFW_KEY_W) == GLFW_PRESS)
         cameraPos += cameraSpeed * cameraFront;
@@ -234,6 +255,8 @@ void processInput(GLFWwindow *window) {
 
 void mouse_callback(GLFWwindow* windows, double xPosIn, double yPosIn)
 {
+    if (uiMode) return;
+    
     float xpos = static_cast<float>(xPosIn);
     float ypos = static_cast<float>(yPosIn);
 
@@ -340,6 +363,11 @@ int main() {
         std::cout << "Gagal memuat tekstur" << std::endl;
     stbi_image_free(data);
 
+    IMGUI_CHECKVERSION();
+    ImGui::CreateContext();
+    ImGui_ImplGlfw_InitForOpenGL(window, true);
+    ImGui_ImplOpenGL3_Init("#version 330");
+
     
     while (!glfwWindowShouldClose(window)) {
         float currFrame = static_cast<float>(glfwGetTime());
@@ -375,12 +403,35 @@ int main() {
         glUniformMatrix4fv(glGetUniformLocation(objShaderProgram, "model"), 1, GL_FALSE,
             glm::value_ptr(model));
         mdlMesh.Draw(objShaderProgram);
-              
+        
+        if(uiMode == true){
+            ImGui_ImplOpenGL3_NewFrame();
+            ImGui_ImplGlfw_NewFrame();
+            ImGui::NewFrame();
+
+            ImGui::Begin("Settings");
+            ImGui::SliderFloat("FOV", &fov, 1.0f, 170.0f);
+            ImGui::Text("Camera Mode");
+            if (ImGui::RadioButton("Perspective", currMode == PERSPECTIVE)) {
+                currMode = PERSPECTIVE;
+            }
+            ImGui::SameLine();
+            if (ImGui::RadioButton("Orthogonal", currMode == ORTOHOGRAPHIC)) {
+                currMode = ORTOHOGRAPHIC;
+            }
+            ImGui::End();
+
+            ImGui::Render();
+            ImGui_ImplOpenGL3_RenderDrawData(ImGui::GetDrawData());
+        }
         glfwSwapBuffers(window);
         glfwPollEvents();
     }
     mdlMesh.cleanup();
     glDeleteProgram(objFragmentShader);
+    ImGui_ImplOpenGL3_Shutdown();
+    ImGui_ImplGlfw_Shutdown();
+    ImGui::DestroyContext();
     glfwTerminate();
     return 0;
 }
