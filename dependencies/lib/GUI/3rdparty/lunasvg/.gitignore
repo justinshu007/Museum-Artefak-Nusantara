@@ -1,7 +1,0 @@
-/build
-/.act/
-/.cache/
-/subprojects/*
-!/subprojects/*.wrap
-*.user
-scripts/__pycache__
