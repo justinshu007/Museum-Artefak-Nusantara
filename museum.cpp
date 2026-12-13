@@ -15,8 +15,8 @@
 #define STB_IMAGE_IMPLEMENTATION
 #include "stb_image.h"
 
-const unsigned int SCR_WIDTH = 800;
-const unsigned int SCR_HEIGHT = 600;
+const unsigned int SCR_WIDTH = 1200;
+const unsigned int SCR_HEIGHT = 900;
 
 enum ProjectionMode { PERSPECTIVE, ORTOHOGRAPHIC };
 ProjectionMode currMode = PERSPECTIVE;
@@ -126,39 +126,56 @@ bool loadObj(const char* path, std::vector<Vertex> &out_vert, std::vector<unsign
             tmp_normals.push_back(norm);
         }
         else if (prefix == "f"){
-            std::string vertexData[3];
-            iss >> vertexData[0] >> vertexData[1] >> vertexData[2];
+            std::vector<Vertex> faceVertices;
+            std::string token;
 
-            for (int i=0;i<3;i++)
-            {
-                std::istringstream viss(vertexData[i]);
+            while (iss >> token) {
+                std::istringstream viss(token);
                 std::string vidStr, vtidStr, vnidStr;
 
                 std::getline(viss, vidStr, '/');
                 std::getline(viss, vtidStr, '/');
                 std::getline(viss, vnidStr, '/');
 
-                unsigned int vidx = 0;
-                unsigned int vtidx = 0;
-                unsigned int vnidx = 0;
+                Vertex vertx{};
+                vertx.Position = glm::vec3(0.0f);
+                vertx.TexCoords = glm::vec2(0.0f);
+                vertx.Normal = glm::vec3(0.0f);
 
-                if(!vidStr.empty())
-                    vidx = std::stoi(vidStr)-1;
+                if (!vidStr.empty() && !tmp_positions.empty()) {
+                    int idx = std::stoi(vidStr);
+                    idx = (idx < 0) ? static_cast<int>(tmp_positions.size()) + idx : idx - 1;
+                    if (idx >= 0 && idx < static_cast<int>(tmp_positions.size()))
+                        vertx.Position = tmp_positions[idx];
+                }
 
-                if(!vtidStr.empty())
-                    vtidx = std::stoi(vtidStr)-1;
+                if (!vtidStr.empty() && !tmp_texcoords.empty()) {
+                    int idx = std::stoi(vtidStr);
+                    idx = (idx < 0) ? static_cast<int>(tmp_texcoords.size()) + idx : idx - 1;
+                    if (idx >= 0 && idx < static_cast<int>(tmp_texcoords.size()))
+                        vertx.TexCoords = tmp_texcoords[idx];
+                }
 
-                if(!vnidStr.empty())
-                    vnidx = std::stoi(vnidStr)-1;
-                
-                Vertex vertx;
-                vertx.Position = tmp_positions[vidx];
-                vertx.TexCoords = tmp_texcoords[vtidx];
-                vertx.Normal = tmp_normals[vnidx];
+                if (!vnidStr.empty() && !tmp_normals.empty()) {
+                    int idx = std::stoi(vnidStr);
+                    idx = (idx < 0) ? static_cast<int>(tmp_normals.size()) + idx : idx - 1;
+                    if (idx >= 0 && idx < static_cast<int>(tmp_normals.size()))
+                        vertx.Normal = tmp_normals[idx];
+                }
 
-                out_vert.push_back(vertx);
-                out_ind.push_back(vertexIdxCount);
-                vertexIdxCount++;
+                faceVertices.push_back(vertx);
+            }
+
+            // Pecah quad / poligon menjadi segitiga (triangle fan)
+            for (size_t i = 1; i + 1 < faceVertices.size(); i++) {
+                out_vert.push_back(faceVertices[0]);
+                out_ind.push_back(vertexIdxCount++);
+
+                out_vert.push_back(faceVertices[i]);
+                out_ind.push_back(vertexIdxCount++);
+
+                out_vert.push_back(faceVertices[i + 1]);
+                out_ind.push_back(vertexIdxCount++);
             }
         }
     }
@@ -221,7 +238,8 @@ void processInput(GLFWwindow *window) {
     }
 
     if (uiMode) return; // pas di mode UI, tombol WASD/P/O tidak jalan
-    float cameraSpeed = static_cast<float>(2.5 * deltaTime);
+    float cameraSpeed = static_cast<float>(10.0 * deltaTime);
+    
     if (glfwGetKey(window, GLFW_KEY_W) == GLFW_PRESS)
         cameraPos += cameraSpeed * cameraFront;
     if (glfwGetKey(window, GLFW_KEY_S) == GLFW_PRESS)
@@ -331,8 +349,112 @@ int main() {
     glAttachShader(objShaderProgram, objVertexShader);
     glAttachShader(objShaderProgram, objFragmentShader);
     glLinkProgram(objShaderProgram);
-    glDeleteShader(objShaderProgram);
+    glDeleteShader(objFragmentShader);
     glDeleteShader(objVertexShader);
+
+    float floorVertices[] = {
+        -1.0f, -1.0f, -1.0f, 0.0f, 2.0f,
+         1.0f, -1.0f, -1.0f, 2.0f, 2.0f,
+         1.0f, -1.0f,  1.0f, 2.0f, 0.0f,
+         1.0f, -1.0f,  1.0f, 2.0f, 0.0f,
+        -1.0f, -1.0f,  1.0f, 0.0f, 0.0f,
+        -1.0f, -1.0f, -1.0f, 0.0f, 2.0f,
+    };
+
+    unsigned int sqVAO, sqVBO;
+    setupVAO(sqVAO, sqVBO, floorVertices, sizeof(floorVertices));
+
+    // langit-langit
+    float ceilVertices[] = {
+        -1.0f, -1.0f, -1.0f, 0.0f, 8.0f,
+         1.0f, -1.0f, -1.0f, 8.0f, 8.0f,
+         1.0f, -1.0f,  1.0f, 8.0f, 0.0f,
+         1.0f, -1.0f,  1.0f, 8.0f, 0.0f,
+        -1.0f, -1.0f,  1.0f, 0.0f, 0.0f,
+        -1.0f, -1.0f, -1.0f, 0.0f, 8.0f,
+    };
+
+    unsigned int ceilVAO, ceilVBO;
+    setupVAO(ceilVAO, ceilVBO, ceilVertices, sizeof(ceilVertices));
+
+    // wall
+    float wallVertices[] = {
+        -1.0f, -1.0f, 0.0f, 0.0f, 0.0f,
+         1.0f, -1.0f, 0.0f, 4.0f, 0.0f,
+         1.0f,  1.0f, 0.0f, 4.0f, 2.0f,
+         1.0f,  1.0f, 0.0f, 4.0f, 2.0f,
+        -1.0f,  1.0f, 0.0f, 0.0f, 2.0f,
+        -1.0f, -1.0f, 0.0f, 0.0f, 0.0f,
+    };
+
+    unsigned int wallVAO, wallVBO;
+    setupVAO(wallVAO, wallVBO, wallVertices, sizeof(wallVertices));
+
+    unsigned int floorTexture;
+    glGenTextures(1, &floorTexture);
+    glBindTexture(GL_TEXTURE_2D, floorTexture);
+
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_REPEAT);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_REPEAT);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
+
+    int widthF, heightF, nrChannelsF;
+    stbi_set_flip_vertically_on_load(true);
+    unsigned char *dataF = stbi_load(R"(C:\Users\MyBook Hype AMD\Music\tugas_UAS\floor.jpg)",&widthF,&heightF,&nrChannelsF,0);
+    if(dataF)
+    {
+        GLenum format = (nrChannelsF == 4)? GL_RGBA : GL_RGB;
+        glTexImage2D(GL_TEXTURE_2D, 0, format, widthF, heightF, 0, format, GL_UNSIGNED_BYTE, dataF);
+        glGenerateMipmap(GL_TEXTURE_2D);
+    }
+    else
+        std::cout << "Gagal memuat tekstur" << std::endl;
+    stbi_image_free(dataF);
+
+    unsigned int ceilingTexture;
+    glGenTextures(1, &ceilingTexture);
+    glBindTexture(GL_TEXTURE_2D, ceilingTexture);
+
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_REPEAT);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_REPEAT);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
+
+    int widthC, heightC, nrChannelsC;
+    stbi_set_flip_vertically_on_load(true);
+    unsigned char *dataC = stbi_load(R"(C:\Users\MyBook Hype AMD\Music\tugas_UAS\ceiling.jpg)",&widthC,&heightC,&nrChannelsC,0);
+    if(dataC)
+    {
+        GLenum format = (nrChannelsC == 4)? GL_RGBA : GL_RGB;
+        glTexImage2D(GL_TEXTURE_2D, 0, format, widthC, heightC, 0, format, GL_UNSIGNED_BYTE, dataC);
+        glGenerateMipmap(GL_TEXTURE_2D);
+    }
+    else
+        std::cout << "Gagal memuat tekstur" << std::endl;
+    stbi_image_free(dataC);
+
+    unsigned int wallTexture;
+    glGenTextures(1, &wallTexture);
+    glBindTexture(GL_TEXTURE_2D, wallTexture);
+
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_REPEAT);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_REPEAT);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
+
+    int widthW, heightW, nrChannelsW;
+    stbi_set_flip_vertically_on_load(true);
+    unsigned char *dataW = stbi_load(R"(C:\Users\MyBook Hype AMD\Music\tugas_UAS\wall.jpg)",&widthW,&heightW,&nrChannelsW,0);
+    if(dataW)
+    {
+        GLenum format = (nrChannelsF == 4)? GL_RGBA : GL_RGB;
+        glTexImage2D(GL_TEXTURE_2D, 0, format, widthW, heightW, 0, format, GL_UNSIGNED_BYTE, dataW);
+        glGenerateMipmap(GL_TEXTURE_2D);
+    }
+    else
+        std::cout << "Gagal memuat tekstur" << std::endl;
+    stbi_image_free(dataW);
 
     std::vector<Vertex> objVertices;
     std::vector<unsigned int> objIndices;
@@ -387,6 +509,33 @@ int main() {
         glm::mat4 model = glm::mat4(1.0f);
         model = glm::rotate(model,(float)glfwGetTime() * glm::radians(50.0f), glm::vec3(0.5f, 1.0f, 0.0f));
         model = glm::scale(model, glm::vec3(2.0f, 2.0f, 2.0f));
+
+        // lantai
+        glm::mat4 modelF = glm::mat4(1.0f);
+        modelF = glm::translate(modelF, glm::vec3(0.0f, -10.0f, 0.0f));
+        modelF = glm::scale(modelF, glm::vec3(30.0f, 1.0f, 30.0f));
+
+        // langit-langit
+        glm::mat4 modelC = glm::mat4(1.0f);
+        modelC = glm::translate(modelC, glm::vec3(0.0f, 14.0f, 0.0f));
+        modelC = glm::scale(modelC, glm::vec3(30.0f, 1.0f, 30.0f));
+
+        // wall
+        glm::mat4 modelW[4];
+        modelW[0] = glm::translate(glm::mat4(1.0f), glm::vec3(0.0f, 1.0f, -30.0f));
+        modelW[0] = glm::scale(modelW[0], glm::vec3(30.0f, 12.0f, 1.0f));
+
+        modelW[1] = glm::translate(glm::mat4(1.0f), glm::vec3(0.0f, 1.0f, 30.0f));
+        modelW[1] = glm::scale(modelW[1], glm::vec3(30.0f, 12.0f, 1.0f));
+
+        modelW[2] = glm::translate(glm::mat4(1.0f), glm::vec3(-30.0f, 1.0f, 0.0f));
+        modelW[2] = glm::rotate(modelW[2], glm::radians(90.0f), glm::vec3(0.0f, 1.0f, 0.0f));
+        modelW[2] = glm::scale(modelW[2], glm::vec3(30.0f, 12.0f, 1.0f));
+
+        modelW[3] = glm::translate(glm::mat4(1.0f), glm::vec3(30.0f, 1.0f, 0.0f));
+        modelW[3] = glm::rotate(modelW[3], glm::radians(90.0f), glm::vec3(0.0f, 1.0f, 0.0f));
+        modelW[3] = glm::scale(modelW[3], glm::vec3(30.0f, 12.0f, 1.0f));
+        
         
         if (currMode == PERSPECTIVE)
             projection = glm::perspective(glm::radians(fov), aspect, 0.1f, 100.0f);
@@ -402,8 +551,34 @@ int main() {
             glm::value_ptr(view));
         glUniformMatrix4fv(glGetUniformLocation(objShaderProgram, "model"), 1, GL_FALSE,
             glm::value_ptr(model));
+        glBindTexture(GL_TEXTURE_2D, texture);
         mdlMesh.Draw(objShaderProgram);
-        
+
+        // gambar lantai
+        glBindTexture(GL_TEXTURE_2D, floorTexture);
+        glUniformMatrix4fv(glGetUniformLocation(objShaderProgram, "model"), 1, GL_FALSE,
+            glm::value_ptr(modelF));
+        glBindVertexArray(sqVAO);
+        glDrawArrays(GL_TRIANGLES, 0, 6);
+
+        // gambar langit-langit
+        glBindTexture(GL_TEXTURE_2D, ceilingTexture);
+        glUniformMatrix4fv(glGetUniformLocation(objShaderProgram, "model"), 1, GL_FALSE,
+            glm::value_ptr(modelC));
+        glBindVertexArray(ceilVAO);
+        glDrawArrays(GL_TRIANGLES, 0, 6);
+        glBindVertexArray(0);
+
+        // gambar wall
+        glBindTexture(GL_TEXTURE_2D, wallTexture);
+        glBindVertexArray(wallVAO);
+        for (int i = 0; i < 4; i++) {
+            glUniformMatrix4fv(glGetUniformLocation(objShaderProgram, "model"), 1, GL_FALSE,
+                glm::value_ptr(modelW[i]));
+            glDrawArrays(GL_TRIANGLES, 0, 6);
+        }
+        glBindVertexArray(0);
+
         if(uiMode == true){
             ImGui_ImplOpenGL3_NewFrame();
             ImGui_ImplGlfw_NewFrame();
@@ -424,11 +599,18 @@ int main() {
             ImGui::Render();
             ImGui_ImplOpenGL3_RenderDrawData(ImGui::GetDrawData());
         }
+
         glfwSwapBuffers(window);
         glfwPollEvents();
     }
     mdlMesh.cleanup();
-    glDeleteProgram(objFragmentShader);
+    glDeleteVertexArrays(1, &sqVAO);
+    glDeleteBuffers(1, &sqVBO);
+    glDeleteVertexArrays(1, &ceilVAO);
+    glDeleteBuffers(1, &ceilVBO);
+    glDeleteVertexArrays(1, &wallVAO);
+    glDeleteBuffers(1, &wallVBO);
+    glDeleteProgram(objShaderProgram);
     ImGui_ImplOpenGL3_Shutdown();
     ImGui_ImplGlfw_Shutdown();
     ImGui::DestroyContext();
