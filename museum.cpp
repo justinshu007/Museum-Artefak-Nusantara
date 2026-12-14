@@ -271,6 +271,12 @@ void processInput(GLFWwindow *window) {
     if (glfwGetKey(window, GLFW_KEY_D) == GLFW_PRESS)
         cameraPos += glm::normalize(glm::cross(cameraFront, cameraUp)) * cameraSpeed;
 
+    // batas gerak kamera
+    float margin = 2.0f;
+    cameraPos.x = glm::clamp(cameraPos.x, -30.0f + margin, 30.0f - margin);
+    cameraPos.y = glm::clamp(cameraPos.y, -11.0f + margin, 13.0f - margin);
+    cameraPos.z = glm::clamp(cameraPos.z, -30.0f + margin, 30.0f - margin);
+
     if (glfwGetKey(window, GLFW_KEY_P) == GLFW_PRESS && currMode != PERSPECTIVE)
         currMode = PERSPECTIVE;
 
@@ -330,7 +336,7 @@ void setupVAO(unsigned int& vao, unsigned int& vbo, const float* vertices, size_
     glBindVertexArray(vao);
     glBindBuffer(GL_ARRAY_BUFFER, vbo);
     glBufferData(GL_ARRAY_BUFFER, sizeByte, vertices, GL_STATIC_DRAW);
-    
+
     glVertexAttribPointer(0, 3, GL_FLOAT, GL_FALSE, 5 * sizeof(float), (void*)0);
     glEnableVertexAttribArray(0);
 
@@ -442,7 +448,7 @@ int main() {
 
         float aspect = static_cast<float>(SCR_WIDTH) / static_cast<float>(SCR_HEIGHT);
         glm::mat4 view = glm::lookAt(cameraPos, cameraPos + cameraFront, cameraUp);
-
+        
         glm::mat4 projection;
         if (currMode == PERSPECTIVE)
             projection = glm::perspective(glm::radians(fov), aspect, 0.1f, 100.0f);
@@ -507,7 +513,7 @@ int main() {
         glm::mat4 model = glm::mat4(1.0f);
         model = glm::translate(model, glm::vec3(0.0f, -2.0f, -5.0f));
         model = glm::rotate(model, (float)glfwGetTime() * glm::radians(50.0f), glm::vec3(0.0f, 1.0f, 0.0f));
-        model = glm::scale(model, glm::vec3(2.0f, 2.0f, 2.0f));
+        model = glm::scale(model, glm::vec3(1.0f, 1.0f, 1.0f));
         glBindTexture(GL_TEXTURE_2D, texture);
         glUniformMatrix4fv(glGetUniformLocation(objShaderProgram, "model"), 1, GL_FALSE, glm::value_ptr(model));
         mdlMesh.Draw(objShaderProgram);
