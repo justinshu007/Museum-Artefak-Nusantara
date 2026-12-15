@@ -8,6 +8,9 @@
 #include <string>
 #include <fstream>
 #include <sstream>
+#include <cstddef>
+#include <cmath>
+#include <algorithm>
 #include "imgui.h"
 #include "imgui_impl_glfw.h"
 #include "imgui_impl_opengl3.h"
@@ -15,17 +18,26 @@
 #define STB_IMAGE_IMPLEMENTATION
 #include "stb_image.h"
 
+// folder aset
+const std::string ASSET_DIR = R"(C:\Users\MyBook Hype AMD\Music\tugas_UAS\)";
+
+// ukuran window
 const unsigned int SCR_WIDTH = 1200;
 const unsigned int SCR_HEIGHT = 900;
 
+// proyeksi
 enum ProjectionMode { PERSPECTIVE, ORTOHOGRAPHIC };
 ProjectionMode currMode = PERSPECTIVE;
 float fov = 45.0f;
 
-glm::vec3 cameraPos = glm::vec3(0.0f,0.0f,3.0f);
-glm::vec3 cameraFront = glm::vec3(0.0f,0.0f,-1.0f);
-glm::vec3 cameraUp = glm::vec3(0.0f,1.0f,0.0f);
-
+// kamera
+glm::vec3 cameraPos   = glm::vec3(0.0f, -1.5f, 12.0f);
+glm::vec3 cameraFront = glm::vec3(0.0f, 0.0f, -1.0f);
+glm::vec3 cameraUp    = glm::vec3(0.0f, 1.0f, 0.0f);
+float yaw   = -90.0f;
+float pitch = 0.0f;
+float lastX = SCR_WIDTH / 2.0f;
+float lastY = SCR_HEIGHT / 2.0f;
 bool firstMouse = true;
 bool uiMode = false;
 bool tabPressed = false;
@@ -43,34 +55,38 @@ struct Vertex{
     glm::vec3 Normal;
 };
 
-class Mesh{
+// class mesh untuk simpan vao/vbo/ebo model 3d
+class Mesh {
 public:
     std::vector<Vertex> vertices;
     std::vector<unsigned int> indices;
-    unsigned int VAO;
+    unsigned int VAO = 0;
 
-    Mesh(std::vector<Vertex> vertices, std::vector<unsigned int> indices){
+    Mesh(std::vector<Vertex> vertices, std::vector<unsigned int> indices) {
         this->vertices = vertices;
         this->indices = indices;
         setupMesh();
     }
 
-    void Draw(unsigned int shaderProgram) {
+    void Draw() {
+        if (indices.empty()) return;
         glBindVertexArray(VAO);
-        glDrawElements(GL_TRIANGLES, indices.size(), GL_UNSIGNED_INT, 0);
+        glDrawElements(GL_TRIANGLES, static_cast<GLsizei>(indices.size()), GL_UNSIGNED_INT, 0);
         glBindVertexArray(0);
     }
 
     void cleanup() {
-        glDeleteVertexArrays(1,&VAO);
+        glDeleteVertexArrays(1, &VAO);
         glDeleteBuffers(1, &VBO);
         glDeleteBuffers(1, &EBO);
     }
 
 private:
-    unsigned int VBO, EBO;
+    unsigned int VBO = 0, EBO = 0;
+
     void setupMesh() {
-        glGenVertexArrays(1,&VAO);
+        if (vertices.empty() || indices.empty()) return;
+        glGenVertexArrays(1, &VAO);
         glGenBuffers(1, &VBO);
         glGenBuffers(1, &EBO);
         glBindVertexArray(VAO);
@@ -80,109 +96,130 @@ private:
 
         glBindBuffer(GL_ELEMENT_ARRAY_BUFFER, EBO);
         glBufferData(GL_ELEMENT_ARRAY_BUFFER, indices.size() * sizeof(unsigned int), &indices[0], GL_STATIC_DRAW);
-        glEnableVertexAttribArray(0);
+
+        // atribut 0: posisi, 1: uv, 2: normal
         glVertexAttribPointer(0, 3, GL_FLOAT, GL_FALSE, sizeof(Vertex), (void*)0);
+        glEnableVertexAttribArray(0);
 
         glVertexAttribPointer(1, 2, GL_FLOAT, GL_FALSE, sizeof(Vertex), (void*)offsetof(Vertex, TexCoords));
-        glVertexAttribPointer(2, 3, GL_FLOAT, GL_FALSE, sizeof(Vertex), (void*)offsetof(Vertex, Normal));
-
         glEnableVertexAttribArray(1);
+
+        glVertexAttribPointer(2, 3, GL_FLOAT, GL_FALSE, sizeof(Vertex), (void*)offsetof(Vertex, Normal));
         glEnableVertexAttribArray(2);
     }
 };
 
-bool loadObj(const char* path, std::vector<Vertex> &out_vert, std::vector<unsigned int> &out_ind) {
+// baca file .obj eksternal (mendukung segitiga maupun quad)
+bool loadObj(const char* path, std::vector<Vertex>& out_vert, std::vector<unsigned int>& out_ind) {
     std::cout << "Loading Obj File: " << path << "...\n";
     std::vector<glm::vec3> tmp_positions;
     std::vector<glm::vec2> tmp_texcoords;
     std::vector<glm::vec3> tmp_normals;
 
     std::ifstream file(path);
-    if(!file.is_open()){
+    if (!file.is_open()) {
         std::cout << "Error Loading Obj File: " << path << "\n";
         return false;
     }
+
     std::string line;
     unsigned int vertexIdxCount = 0;
     while (std::getline(file, line)) {
         std::istringstream iss(line);
         std::string prefix;
         iss >> prefix;
-        if (prefix == "v"){
+
+        if (prefix == "v") {
             glm::vec3 pos;
             iss >> pos.x >> pos.y >> pos.z;
             tmp_positions.push_back(pos);
-        }
-        else if (prefix == "vt") {
+        } else if (prefix == "vt") {
             glm::vec2 tex;
             iss >> tex.x >> tex.y;
             tmp_texcoords.push_back(tex);
-        }
-        else if (prefix == "vn"){
+        } else if (prefix == "vn") {
             glm::vec3 norm;
             iss >> norm.x >> norm.y >> norm.z;
             tmp_normals.push_back(norm);
-        }
-        else if (prefix == "f") {
+        } else if (prefix == "f") {
             std::vector<Vertex> faceVertices;
             std::string token;
 
             while (iss >> token) {
                 std::istringstream viss(token);
                 std::string vidStr, vtidStr, vnidStr;
-
                 std::getline(viss, vidStr, '/');
                 std::getline(viss, vtidStr, '/');
                 std::getline(viss, vnidStr, '/');
 
                 Vertex vertx{};
-                vertx.Position = glm::vec3(0.0f);
-                vertx.TexCoords = glm::vec2(0.0f);
-                vertx.Normal = glm::vec3(0.0f);
-
                 if (!vidStr.empty() && !tmp_positions.empty()) {
                     int idx = std::stoi(vidStr);
                     idx = (idx < 0) ? static_cast<int>(tmp_positions.size()) + idx : idx - 1;
                     if (idx >= 0 && idx < static_cast<int>(tmp_positions.size()))
                         vertx.Position = tmp_positions[idx];
                 }
-
                 if (!vtidStr.empty() && !tmp_texcoords.empty()) {
                     int idx = std::stoi(vtidStr);
                     idx = (idx < 0) ? static_cast<int>(tmp_texcoords.size()) + idx : idx - 1;
                     if (idx >= 0 && idx < static_cast<int>(tmp_texcoords.size()))
                         vertx.TexCoords = tmp_texcoords[idx];
                 }
-
                 if (!vnidStr.empty() && !tmp_normals.empty()) {
                     int idx = std::stoi(vnidStr);
                     idx = (idx < 0) ? static_cast<int>(tmp_normals.size()) + idx : idx - 1;
                     if (idx >= 0 && idx < static_cast<int>(tmp_normals.size()))
                         vertx.Normal = tmp_normals[idx];
                 }
-
                 faceVertices.push_back(vertx);
             }
 
-            // Pecah quad / poligon menjadi segitiga (triangle fan)
+            // pecah quad/poligon jadi segitiga (triangle fan)
             for (size_t i = 1; i + 1 < faceVertices.size(); i++) {
                 out_vert.push_back(faceVertices[0]);
                 out_ind.push_back(vertexIdxCount++);
-
                 out_vert.push_back(faceVertices[i]);
                 out_ind.push_back(vertexIdxCount++);
-
                 out_vert.push_back(faceVertices[i + 1]);
                 out_ind.push_back(vertexIdxCount++);
             }
         }
     }
+
     file.close();
     std::cout << "Model berhasil dimuat, Total Vertices: " << out_vert.size() << "\n";
     return true;
 }
 
-unsigned int loadTexture2D(const char* path, bool flipVertically = true) {
+// geser titik tengah model ke (0, 0, 0) biar muter rapi di tempat
+void centerMeshVertices(std::vector<Vertex>& verts) {
+    if (verts.empty()) return;
+    glm::vec3 minP = verts[0].Position;
+    glm::vec3 maxP = verts[0].Position;
+    for (const auto& v : verts) {
+        minP = glm::min(minP, v.Position);
+        maxP = glm::max(maxP, v.Position);
+    }
+    glm::vec3 center = (minP + maxP) * 0.5f;
+    for (auto& v : verts) {
+        v.Position -= center;
+    }
+}
+
+// helper muat obj langsung jadi mesh
+Mesh loadMesh(const std::string& path, bool center = true) {
+    std::vector<Vertex> verts;
+    std::vector<unsigned int> inds;
+    if (!loadObj(path.c_str(), verts, inds)) {
+        std::cout << "[WARNING] " << path << " tidak ditemukan.\n";
+    }
+    if (center) centerMeshVertices(verts);
+    return Mesh(verts, inds);
+}
+
+// load tekstur 2d (kalau file belum ada pakai warna fallback)
+unsigned int loadTexture2D(const char* path, bool flipVertically = true,
+                           unsigned char fbR = 200, unsigned char fbG = 200, unsigned char fbB = 200) {
     unsigned int texID = 0;
     glGenTextures(1, &texID);
     glBindTexture(GL_TEXTURE_2D, texID);
@@ -194,39 +231,56 @@ unsigned int loadTexture2D(const char* path, bool flipVertically = true) {
 
     stbi_set_flip_vertically_on_load(flipVertically);
     int w, h, channels;
-    unsigned char *data = stbi_load(path, &w, &h, &channels, 0);
+    unsigned char* data = stbi_load(path, &w, &h, &channels, 0);
     if (data) {
-        GLenum format = (channels == 4) ? GL_RGBA : GL_RGB;
+        GLenum format = (channels == 4) ? GL_RGBA : (channels == 1 ? GL_RED : GL_RGB);
+        glPixelStorei(GL_UNPACK_ALIGNMENT, 1); // cegah crash untuk gambar lebar bukan kelipatan 4
         glTexImage2D(GL_TEXTURE_2D, 0, format, w, h, 0, format, GL_UNSIGNED_BYTE, data);
         glGenerateMipmap(GL_TEXTURE_2D);
+        stbi_image_free(data);
     } else {
-        std::cout << "Gagal memuat tekstur: " << path << std::endl;
+        std::cout << "[INFO] Tekstur belum ada: " << path << " (pakai warna sementara)\n";
+        unsigned char fallback[3] = {fbR, fbG, fbB};
+        glPixelStorei(GL_UNPACK_ALIGNMENT, 1);
+        glTexImage2D(GL_TEXTURE_2D, 0, GL_RGB, 1, 1, 0, GL_RGB, GL_UNSIGNED_BYTE, fallback);
     }
-    stbi_image_free(data);
     return texID;
 }
 
-const char *vertexShaderSource = R"(
+// vertex shader: ubah posisi lokal ke layar dan kirim posisi + normal dunia
+const char* vertexShaderSource = R"(
     #version 330 core
     layout (location = 0) in vec3 aPos;
     layout (location = 1) in vec2 aTexCoord;
+    layout (location = 2) in vec3 aNormal;
 
     out vec2 TexCoord;
+    out vec3 FragPos;
+    out vec3 Normal;
+
     uniform mat4 model;
     uniform mat4 view;
     uniform mat4 projection;
+    uniform bool useVertexNormal; // true untuk obj, false untuk lantai/dinding
+    uniform vec3 uNormal;
 
     void main()
     {
-        gl_Position = projection * view * model * vec4(aPos, 1.0);
+        vec4 worldPos = model * vec4(aPos, 1.0);
+        FragPos = worldPos.xyz;
+        mat3 normalMat = mat3(transpose(inverse(model)));
+        Normal = normalMat * (useVertexNormal ? aNormal : uNormal);
         TexCoord = aTexCoord;
+        gl_Position = projection * view * worldPos;
     }
 )";
 
-const char *fragmentShaderSource = R"(
+const char* fragmentShaderSource = R"(
     #version 330 core
     out vec4 FragColor;
     in vec2 TexCoord;
+    in vec3 FragPos;
+    in vec3 Normal;
 
     uniform sampler2D texture1;
 
@@ -330,6 +384,7 @@ void mouse_callback(GLFWwindow* windows, double xPosIn, double yPosIn)
     cameraFront = glm::normalize(front);
 }
 
+// setup vao dan vbo untuk quad sederhana (3 posisi + 2 uv)
 void setupVAO(unsigned int& vao, unsigned int& vbo, const float* vertices, size_t sizeByte) {
     glGenVertexArrays(1, &vao);
     glGenBuffers(1, &vbo);
@@ -345,22 +400,24 @@ void setupVAO(unsigned int& vao, unsigned int& vbo, const float* vertices, size_
 }
 
 int main() {
+    // inisialisasi glfw dan window
     if (!glfwInit()) return -1;
-
     glfwWindowHint(GLFW_CONTEXT_VERSION_MAJOR, 3);
     glfwWindowHint(GLFW_CONTEXT_VERSION_MINOR, 3);
     glfwWindowHint(GLFW_OPENGL_PROFILE, GLFW_OPENGL_CORE_PROFILE);
 
-    GLFWwindow* window = glfwCreateWindow(SCR_WIDTH, SCR_HEIGHT, "Museum", NULL, NULL);
+    GLFWwindow* window = glfwCreateWindow(SCR_WIDTH, SCR_HEIGHT, "Museum Artefak Nusantara", NULL, NULL);
     if (!window) {
         glfwTerminate();
         return -1;
     }
     glfwMakeContextCurrent(window);
+    glfwSwapInterval(vsyncOn ? 1 : 0); // 1 = vsync on, 0 = vsync off
     glfwSetFramebufferSizeCallback(window, framebuffer_size_callback);
     glfwSetCursorPosCallback(window, mouse_callback);
     glfwSetInputMode(window, GLFW_CURSOR, GLFW_CURSOR_DISABLED);
 
+    // inisialisasi glad
     if (!gladLoadGLLoader((GLADloadproc)glfwGetProcAddress)) return -1;
 
     glEnable(GL_DEPTH_TEST);
@@ -380,7 +437,7 @@ int main() {
     glDeleteShader(objFragmentShader);
     glDeleteShader(objVertexShader);
 
-    // Lantai (floor)
+    // geometri lantai dan langit-langit (uv repeat 8x8)
     float floorVertices[] = {
         -1.0f, -1.0f, -1.0f, 0.0f, 8.0f,
          1.0f, -1.0f, -1.0f, 8.0f, 8.0f,
@@ -389,22 +446,10 @@ int main() {
         -1.0f, -1.0f,  1.0f, 0.0f, 0.0f,
         -1.0f, -1.0f, -1.0f, 0.0f, 8.0f,
     };
-    unsigned int sqVAO, sqVBO;
-    setupVAO(sqVAO, sqVBO, floorVertices, sizeof(floorVertices));
+    unsigned int floorVAO, floorVBO;
+    setupVAO(floorVAO, floorVBO, floorVertices, sizeof(floorVertices));
 
-    // Langit-langit (ceiling)
-    float ceilVertices[] = {
-        -1.0f, -1.0f, -1.0f, 0.0f, 8.0f,
-         1.0f, -1.0f, -1.0f, 8.0f, 8.0f,
-         1.0f, -1.0f,  1.0f, 8.0f, 0.0f,
-         1.0f, -1.0f,  1.0f, 8.0f, 0.0f,
-        -1.0f, -1.0f,  1.0f, 0.0f, 0.0f,
-        -1.0f, -1.0f, -1.0f, 0.0f, 8.0f,
-    };
-    unsigned int ceilVAO, ceilVBO;
-    setupVAO(ceilVAO, ceilVBO, ceilVertices, sizeof(ceilVertices));
-
-    // Dinding (wall)
+    // geometri dinding (uv repeat 6x2)
     float wallVertices[] = {
         -1.0f, -1.0f, 0.0f, 0.0f, 0.0f,
          1.0f, -1.0f, 0.0f, 6.0f, 0.0f,
@@ -416,28 +461,53 @@ int main() {
     unsigned int wallVAO, wallVBO;
     setupVAO(wallVAO, wallVBO, wallVertices, sizeof(wallVertices));
 
-    // Tekstur ruangan museum
-    unsigned int floorTexture   = loadTexture2D(R"(C:\Users\MyBook Hype AMD\Music\tugas_UAS\floor.jpg)");
-    unsigned int ceilingTexture = loadTexture2D(R"(C:\Users\MyBook Hype AMD\Music\tugas_UAS\ceiling.jpg)");
-    unsigned int wallTexture    = loadTexture2D(R"(C:\Users\MyBook Hype AMD\Music\tugas_UAS\wall.jpg)");
+    // geometri papan credits (uv 0..1 tidak diulang)
+    float creditsVertices[] = {
+        -1.0f, -1.0f, 0.0f, 0.0f, 0.0f,
+         1.0f, -1.0f, 0.0f, 1.0f, 0.0f,
+         1.0f,  1.0f, 0.0f, 1.0f, 1.0f,
+         1.0f,  1.0f, 0.0f, 1.0f, 1.0f,
+        -1.0f,  1.0f, 0.0f, 0.0f, 1.0f,
+        -1.0f, -1.0f, 0.0f, 0.0f, 0.0f,
+    };
+    unsigned int creditsVAO, creditsVBO;
+    setupVAO(creditsVAO, creditsVBO, creditsVertices, sizeof(creditsVertices));
 
-    // Objek museum (kris)
-    std::vector<Vertex> objVertices;
-    std::vector<unsigned int> objIndices;
-    if (!loadObj(R"(C:\Users\MyBook Hype AMD\Music\tugas_UAS\kris.obj)", objVertices, objIndices)) {
-        return -1;
-    }
-    Mesh mdlMesh(objVertices, objIndices);
-    unsigned int texture = loadTexture2D(R"(C:\Users\MyBook Hype AMD\Music\tugas_UAS\steel.jpg)");
+    // load tekstur
+    unsigned int floorTexture    = loadTexture2D((ASSET_DIR + "floor.jpg").c_str());
+    unsigned int ceilingTexture  = loadTexture2D((ASSET_DIR + "ceiling.jpg").c_str());
+    unsigned int wallTexture     = loadTexture2D((ASSET_DIR + "wall.jpg").c_str());
+    unsigned int pedestalTexture = loadTexture2D((ASSET_DIR + "wall.jpg").c_str());
+    unsigned int steelTexture    = loadTexture2D((ASSET_DIR + "steel.jpg").c_str());
+    unsigned int creditsTexture  = loadTexture2D((ASSET_DIR + "credits.png").c_str());
+    glBindTexture(GL_TEXTURE_2D, creditsTexture);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR_MIPMAP_LINEAR);
+    glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
 
+    // load model 3d obj
+    Mesh pedestalMesh = loadMesh(ASSET_DIR + "pedestal.obj", false);
+    Mesh krisMesh     = loadMesh(ASSET_DIR + "kris.obj", true);
+    Mesh kujangMesh   = loadMesh(ASSET_DIR + "kujang.obj", true);
+    Mesh kerambitMesh = loadMesh(ASSET_DIR + "kerambit.obj", true);
+
+    // inisialisasi imgui
     IMGUI_CHECKVERSION();
     ImGui::CreateContext();
+    ImGui::StyleColorsDark();
     ImGui_ImplGlfw_InitForOpenGL(window, true);
     ImGui_ImplOpenGL3_Init("#version 330");
 
+    // lokasi uniform yang sering dipakai
+    GLint locModel  = glGetUniformLocation(shaderProgram, "model");
+    GLint locUseVN  = glGetUniformLocation(shaderProgram, "useVertexNormal");
+    GLint locNormal = glGetUniformLocation(shaderProgram, "uNormal");
+
+    // render loop utama
     while (!glfwWindowShouldClose(window)) {
         float currFrame = static_cast<float>(glfwGetTime());
-        deltaTime = currFrame - lastFrame;
+        deltaTime = std::min(currFrame - lastFrame, 0.05f);
         lastFrame = currFrame;
 
         processInput(window);
@@ -446,19 +516,22 @@ int main() {
         glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
         glUseProgram(objShaderProgram);
 
-        float aspect = static_cast<float>(SCR_WIDTH) / static_cast<float>(SCR_HEIGHT);
+        // hitung view dan projection matrix
+        int fbW, fbH;
+        glfwGetFramebufferSize(window, &fbW, &fbH);
+        float aspect = (fbH > 0) ? static_cast<float>(fbW) / static_cast<float>(fbH) : 1.0f;
         glm::mat4 view = glm::lookAt(cameraPos, cameraPos + cameraFront, cameraUp);
-        
+
         glm::mat4 projection;
-        if (currMode == PERSPECTIVE)
+        if (currMode == PERSPECTIVE) {
             projection = glm::perspective(glm::radians(fov), aspect, 0.1f, 100.0f);
-        else {
+        } else {
             float orthoScale = 12.0f;
             projection = glm::ortho(-orthoScale * aspect, orthoScale * aspect, -orthoScale, orthoScale, 0.1f, 100.0f);
         }
 
-        glUniformMatrix4fv(glGetUniformLocation(objShaderProgram, "projection"), 1, GL_FALSE, glm::value_ptr(projection));
-        glUniformMatrix4fv(glGetUniformLocation(objShaderProgram, "view"), 1, GL_FALSE, glm::value_ptr(view));
+        glUniformMatrix4fv(glGetUniformLocation(shaderProgram, "projection"), 1, GL_FALSE, glm::value_ptr(projection));
+        glUniformMatrix4fv(glGetUniformLocation(shaderProgram, "view"), 1, GL_FALSE, glm::value_ptr(view));
 
         // --- RUANGAN MUSEUM: LANTAI, DINDING, LANGIT-LANGIT ---
         float roomHalfSize = 30.0f;
@@ -467,44 +540,32 @@ int main() {
         float wallHeight = (ceilY - floorY) * 0.5f; // 12.0f half-height -> total tinggi 24.0f
         float wallCenterY = (floorY + ceilY) * 0.5f; // 2.0f
 
-        // Lantai
-        glm::mat4 modelF = glm::mat4(1.0f);
-        modelF = glm::translate(modelF, glm::vec3(0.0f, floorY, 0.0f));
+        // gambar lantai
+        glm::mat4 modelF = glm::translate(glm::mat4(1.0f), glm::vec3(0.0f, floorY, 0.0f));
         modelF = glm::scale(modelF, glm::vec3(roomHalfSize, 1.0f, roomHalfSize));
         glBindTexture(GL_TEXTURE_2D, floorTexture);
-        glUniformMatrix4fv(glGetUniformLocation(objShaderProgram, "model"), 1, GL_FALSE, glm::value_ptr(modelF));
-        glBindVertexArray(sqVAO);
+        glUniformMatrix4fv(locModel, 1, GL_FALSE, glm::value_ptr(modelF));
+        glBindVertexArray(floorVAO);
         glDrawArrays(GL_TRIANGLES, 0, 6);
 
-        // Langit-langit
-        glm::mat4 modelC = glm::mat4(1.0f);
-        modelC = glm::translate(modelC, glm::vec3(0.0f, ceilY, 0.0f));
+        // gambar langit-langit
+        glm::mat4 modelC = glm::translate(glm::mat4(1.0f), glm::vec3(0.0f, ceilY, 0.0f));
         modelC = glm::scale(modelC, glm::vec3(roomHalfSize, 1.0f, roomHalfSize));
         glBindTexture(GL_TEXTURE_2D, ceilingTexture);
-        glUniformMatrix4fv(glGetUniformLocation(objShaderProgram, "model"), 1, GL_FALSE, glm::value_ptr(modelC));
-        glBindVertexArray(ceilVAO);
+        glUniformMatrix4fv(locModel, 1, GL_FALSE, glm::value_ptr(modelC));
         glDrawArrays(GL_TRIANGLES, 0, 6);
 
-        // 4 Dinding (depan, belakang, kiri, kanan)
+        // gambar wall (belakang, depan, kiri, kanan)
         glm::mat4 modelW[4];
-        modelW[0] = glm::translate(glm::mat4(1.0f), glm::vec3(0.0f, wallCenterY, -roomHalfSize));
-        modelW[0] = glm::scale(modelW[0], glm::vec3(roomHalfSize, wallHeight, 1.0f));
-
-        modelW[1] = glm::translate(glm::mat4(1.0f), glm::vec3(0.0f, wallCenterY, roomHalfSize));
-        modelW[1] = glm::scale(modelW[1], glm::vec3(roomHalfSize, wallHeight, 1.0f));
-
-        modelW[2] = glm::translate(glm::mat4(1.0f), glm::vec3(-roomHalfSize, wallCenterY, 0.0f));
-        modelW[2] = glm::rotate(modelW[2], glm::radians(90.0f), glm::vec3(0.0f, 1.0f, 0.0f));
-        modelW[2] = glm::scale(modelW[2], glm::vec3(roomHalfSize, wallHeight, 1.0f));
-
-        modelW[3] = glm::translate(glm::mat4(1.0f), glm::vec3(roomHalfSize, wallCenterY, 0.0f));
-        modelW[3] = glm::rotate(modelW[3], glm::radians(90.0f), glm::vec3(0.0f, 1.0f, 0.0f));
-        modelW[3] = glm::scale(modelW[3], glm::vec3(roomHalfSize, wallHeight, 1.0f));
+        modelW[0] = glm::scale(glm::translate(glm::mat4(1.0f), glm::vec3(0.0f, wallCenterY, -roomHalfSize)), glm::vec3(roomHalfSize, wallHeight, 1.0f));
+        modelW[1] = glm::scale(glm::translate(glm::mat4(1.0f), glm::vec3(0.0f, wallCenterY,  roomHalfSize)), glm::vec3(roomHalfSize, wallHeight, 1.0f));
+        modelW[2] = glm::scale(glm::rotate(glm::translate(glm::mat4(1.0f), glm::vec3(-roomHalfSize, wallCenterY, 0.0f)), glm::radians(90.0f), glm::vec3(0.0f, 1.0f, 0.0f)), glm::vec3(roomHalfSize, wallHeight, 1.0f));
+        modelW[3] = glm::scale(glm::rotate(glm::translate(glm::mat4(1.0f), glm::vec3( roomHalfSize, wallCenterY, 0.0f)), glm::radians(90.0f), glm::vec3(0.0f, 1.0f, 0.0f)), glm::vec3(roomHalfSize, wallHeight, 1.0f));
 
         glBindTexture(GL_TEXTURE_2D, wallTexture);
         glBindVertexArray(wallVAO);
         for (int i = 0; i < 4; i++) {
-            glUniformMatrix4fv(glGetUniformLocation(objShaderProgram, "model"), 1, GL_FALSE, glm::value_ptr(modelW[i]));
+            glUniformMatrix4fv(locModel, 1, GL_FALSE, glm::value_ptr(modelW[i]));
             glDrawArrays(GL_TRIANGLES, 0, 6);
         }
         glBindVertexArray(0);
@@ -543,14 +604,24 @@ int main() {
         glfwPollEvents();
     }
 
-    mdlMesh.cleanup();
-    glDeleteVertexArrays(1, &sqVAO);
-    glDeleteBuffers(1, &sqVBO);
-    glDeleteVertexArrays(1, &ceilVAO);
-    glDeleteBuffers(1, &ceilVBO);
+    // bersihkan memori gpu
+    pedestalMesh.cleanup();
+    krisMesh.cleanup();
+    kujangMesh.cleanup();
+    kerambitMesh.cleanup();
+    glDeleteVertexArrays(1, &floorVAO);
+    glDeleteBuffers(1, &floorVBO);
     glDeleteVertexArrays(1, &wallVAO);
     glDeleteBuffers(1, &wallVBO);
-    glDeleteProgram(objShaderProgram);
+    glDeleteVertexArrays(1, &creditsVAO);
+    glDeleteBuffers(1, &creditsVBO);
+    unsigned int allTextures[] = {
+        floorTexture, ceilingTexture, wallTexture,
+        creditsTexture, pedestalTexture, steelTexture
+    };
+    glDeleteTextures(6, allTextures);
+    glDeleteProgram(shaderProgram);
+
     ImGui_ImplOpenGL3_Shutdown();
     ImGui_ImplGlfw_Shutdown();
     ImGui::DestroyContext();
