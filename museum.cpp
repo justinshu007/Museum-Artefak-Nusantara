@@ -9,7 +9,6 @@
 #include <fstream>
 #include <sstream>
 #include <cstddef>
-#include <cmath>
 #include <algorithm>
 #include "imgui.h"
 #include "imgui_impl_glfw.h"
@@ -191,7 +190,7 @@ bool loadObj(const char* path, std::vector<Vertex>& out_vert, std::vector<unsign
     return true;
 }
 
-// geser titik tengah model ke (0, 0, 0) biar muter rapi di tempat
+// geser titik tengah model ke (0, 0, 0)
 void centerMeshVertices(std::vector<Vertex>& verts) {
     if (verts.empty()) return;
     glm::vec3 minP = verts[0].Position;
@@ -533,12 +532,14 @@ int main() {
         glUniformMatrix4fv(glGetUniformLocation(shaderProgram, "projection"), 1, GL_FALSE, glm::value_ptr(projection));
         glUniformMatrix4fv(glGetUniformLocation(shaderProgram, "view"), 1, GL_FALSE, glm::value_ptr(view));
 
-        // --- RUANGAN MUSEUM: LANTAI, DINDING, LANGIT-LANGIT ---
-        float roomHalfSize = 30.0f;
-        float floorY = -10.0f;
-        float ceilY = 14.0f;
-        float wallHeight = (ceilY - floorY) * 0.5f; // 12.0f half-height -> total tinggi 24.0f
-        float wallCenterY = (floorY + ceilY) * 0.5f; // 2.0f
+        // ukuran ruangan
+        float roomHalfSize  = 30.0f;
+        float floorY        = -10.0f;
+        float ceilY         = 14.0f;
+        float floorSurfaceY = floorY - 1.0f; // -11.0
+        float ceilSurfaceY  = ceilY - 1.0f;  // +13.0
+        float wallHeight    = (ceilSurfaceY - floorSurfaceY) * 0.5f;
+        float wallCenterY   = (floorSurfaceY + ceilSurfaceY) * 0.5f;
 
         // gambar lantai
         glm::mat4 modelF = glm::translate(glm::mat4(1.0f), glm::vec3(0.0f, floorY, 0.0f));
@@ -570,16 +571,58 @@ int main() {
         }
         glBindVertexArray(0);
 
-        // --- OBJEK MUSEUM (KRIS) ---
-        glm::mat4 model = glm::mat4(1.0f);
-        model = glm::translate(model, glm::vec3(0.0f, -2.0f, -5.0f));
-        model = glm::rotate(model, (float)glfwGetTime() * glm::radians(50.0f), glm::vec3(0.0f, 1.0f, 0.0f));
-        model = glm::scale(model, glm::vec3(1.0f, 1.0f, 1.0f));
-        glBindTexture(GL_TEXTURE_2D, texture);
-        glUniformMatrix4fv(glGetUniformLocation(objShaderProgram, "model"), 1, GL_FALSE, glm::value_ptr(model));
-        mdlMesh.Draw(objShaderProgram);
+        // posisi 3 pedestal
+        float pedestalScale = 0.55f;
+        float pedestalTopY  = floorSurfaceY + 11.43f * pedestalScale;
+        glm::vec3 pedestalPos[3] = {
+            glm::vec3(-8.5f, floorSurfaceY, -11.0f), // kiri: kris
+            glm::vec3( 0.0f, floorSurfaceY, -13.0f), // tengah: kujang
+            glm::vec3( 8.5f, floorSurfaceY, -11.0f)  // kanan: kerambit
+        };
 
-        if (uiMode == true) {
+        // gambar 3 pedestal
+        glBindTexture(GL_TEXTURE_2D, pedestalTexture);
+        for (int i = 0; i < 3; i++) {
+            glm::mat4 modelPed = glm::translate(glm::mat4(1.0f), pedestalPos[i]);
+            modelPed = glm::scale(modelPed, glm::vec3(pedestalScale));
+            glUniformMatrix4fv(locModel, 1, GL_FALSE, glm::value_ptr(modelPed));
+            pedestalMesh.Draw();
+        }
+
+        // gambar 3 artefak pakai tekstur baja (diam, belum ada animasi deltaTime)
+        glBindTexture(GL_TEXTURE_2D, steelTexture);
+
+        // gambar kris
+        glm::mat4 modelKris = glm::translate(glm::mat4(1.0f), glm::vec3(pedestalPos[0].x, pedestalTopY + 3.0f, pedestalPos[0].z));
+        modelKris = glm::rotate(modelKris, glm::radians(90.0f), glm::vec3(1.0f, 0.0f, 0.0f));
+        modelKris = glm::scale(modelKris, glm::vec3(0.45f));
+        glUniformMatrix4fv(locModel, 1, GL_FALSE, glm::value_ptr(modelKris));
+        krisMesh.Draw();
+
+        // gambar kujang
+        glm::mat4 modelKujang = glm::translate(glm::mat4(1.0f), glm::vec3(pedestalPos[1].x, pedestalTopY + 2.8f, pedestalPos[1].z));
+        modelKujang = glm::scale(modelKujang, glm::vec3(0.85f));
+        glUniformMatrix4fv(locModel, 1, GL_FALSE, glm::value_ptr(modelKujang));
+        kujangMesh.Draw();
+
+        // gambar kerambit
+        glm::mat4 modelKerambit = glm::translate(glm::mat4(1.0f), glm::vec3(pedestalPos[2].x, pedestalTopY + 2.3f, pedestalPos[2].z));
+        modelKerambit = glm::scale(modelKerambit, glm::vec3(0.30f));
+        glUniformMatrix4fv(locModel, 1, GL_FALSE, glm::value_ptr(modelKerambit));
+        kerambitMesh.Draw();
+
+        // gambar credits di dinding belakang
+        float creditsHalfH = 4.5f;
+        glm::mat4 modelCredits = glm::translate(glm::mat4(1.0f), glm::vec3(0.0f, 6.2f, -roomHalfSize + 0.2f));
+        modelCredits = glm::scale(modelCredits, glm::vec3(creditsHalfH * (771.0f / 582.0f), creditsHalfH, 1.0f));
+        glBindTexture(GL_TEXTURE_2D, creditsTexture);
+        glUniformMatrix4fv(locModel, 1, GL_FALSE, glm::value_ptr(modelCredits));
+        glBindVertexArray(creditsVAO);
+        glDrawArrays(GL_TRIANGLES, 0, 6);
+        glBindVertexArray(0);
+
+        // ui imgui (tekan tab untuk buka/tutup)
+        if (uiMode) {
             ImGui_ImplOpenGL3_NewFrame();
             ImGui_ImplGlfw_NewFrame();
             ImGui::NewFrame();
