@@ -9,6 +9,7 @@
 #include <fstream>
 #include <sstream>
 #include <cstddef>
+#include <cmath>
 #include <algorithm>
 #include "imgui.h"
 #include "imgui_impl_glfw.h"
@@ -38,17 +39,30 @@ float pitch = 0.0f;
 float lastX = SCR_WIDTH / 2.0f;
 float lastY = SCR_HEIGHT / 2.0f;
 bool firstMouse = true;
-bool uiMode = false;
+
+// ui dan toggle tombol
+bool uiMode     = false;
 bool tabPressed = false;
-float yaw = -90.0f;
-float pitch = 0.0f;
-float lastX = (float)SCR_WIDTH/2.0f;
-float lastY = (float)SCR_HEIGHT/2.0f;
+bool lPressed   = false;
 
-float deltaTime = 0.0f;
-float lastFrame = 0.0f;
+// waktu, animasi, dan vsync
+float deltaTime     = 0.0f;
+float lastFrame     = 0.0f;
+float animTime      = 0.0f;
+float angleKris     = 0.0f;
+float angleKujang   = 0.0f;
+float angleKerambit = 0.0f;
+bool vsyncOn        = true;
 
-struct Vertex{
+// lighting
+bool lightOn          = true;
+glm::vec3 lightPos    = glm::vec3(0.0f, 8.0f, -6.0f);
+glm::vec3 lightColor  = glm::vec3(1.0f, 1.0f, 1.0f);
+float lightIntensity  = 1.1f;
+float ambientStrength = 0.25f;
+
+// struktur satu titik vertex untuk model obj
+struct Vertex {
     glm::vec3 Position;
     glm::vec2 TexCoords;
     glm::vec3 Normal;
@@ -190,7 +204,7 @@ bool loadObj(const char* path, std::vector<Vertex>& out_vert, std::vector<unsign
     return true;
 }
 
-// geser titik tengah model ke (0, 0, 0)
+// geser titik tengah model ke (0, 0, 0) biar muter rapi di tempat
 void centerMeshVertices(std::vector<Vertex>& verts) {
     if (verts.empty()) return;
     glm::vec3 minP = verts[0].Position;
@@ -274,6 +288,7 @@ const char* vertexShaderSource = R"(
     }
 )";
 
+// fragment shader: hitung tekstur + phong lighting (ambient, diffuse, specular)
 const char* fragmentShaderSource = R"(
     #version 330 core
     out vec4 FragColor;
@@ -282,39 +297,103 @@ const char* fragmentShaderSource = R"(
     in vec3 Normal;
 
     uniform sampler2D texture1;
+    uniform bool lightOn;
+    uniform vec3 lightPos;
+    uniform vec3 lightColor;
+    uniform float lightIntensity;
+    uniform float ambientStrength;
+    uniform vec3 viewPos;
 
     void main()
     {
-        FragColor = texture(texture1, TexCoord);
+        vec4 texColor = texture(texture1, TexCoord);
+        if (texColor.a < 0.1) discard; // buang bagian transparan png
+        if (!lightOn) {
+            FragColor = texColor; // lampu mati -> tampilkan tekstur polos
+            return;
+        }
+
+        vec3 N = Normal;
+        if (length(N) < 0.001)
+            N = cross(dFdx(FragPos), dFdy(FragPos));
+        N = normalize(N);
+
+        vec3 V = normalize(viewPos - FragPos);
+        if (dot(N, V) < 0.0) N = -N; // balik normal kalau dilihat dari sisi belakang
+
+        vec3 L = normalize(lightPos - FragPos);
+        float dist = length(lightPos - FragPos);
+        float attenuation = 1.0 / (1.0 + 0.014 * dist + 0.0007 * dist * dist);
+
+        // phong lighting: ambient + diffuse + specular
+        vec3 ambient  = ambientStrength * lightColor;
+        float diff    = max(dot(N, L), 0.0);
+        vec3 diffuse  = diff * lightColor * lightIntensity * attenuation;
+
+        vec3 H        = normalize(L + V);
+        float spec    = pow(max(dot(N, H), 0.0), 32.0);
+        vec3 specular = 0.4 * spec * lightColor * lightIntensity * attenuation;
+
+        vec3 result = (ambient + diffuse) * texColor.rgb + specular;
+        FragColor = vec4(result, texColor.a);
     }
 )";
 
+// compile shader dan cek error
+unsigned int compileShader(GLenum type, const char* src) {
+    unsigned int sh = glCreateShader(type);
+    glShaderSource(sh, 1, &src, NULL);
+    glCompileShader(sh);
+    int ok; char log[1024];
+    glGetShaderiv(sh, GL_COMPILE_STATUS, &ok);
+    if (!ok) {
+        glGetShaderInfoLog(sh, sizeof(log), NULL, log);
+        std::cout << "[ERROR] Shader gagal compile:\n" << log << "\n";
+    }
+    return sh;
+}
+
+// update viewport saat ukuran window berubah
 void framebuffer_size_callback(GLFWwindow* window, int width, int height) {
     glViewport(0, 0, width, height);
 }
 
-void processInput(GLFWwindow *window) {
+// input keyboard (gerak kamera, proyeksi, fov, ui, lampu)
+void processInput(GLFWwindow* window) {
     if (glfwGetKey(window, GLFW_KEY_ESCAPE) == GLFW_PRESS)
         glfwSetWindowShouldClose(window, true);
+
+    // tombol tab: toggle mode ui / kamera
     if (glfwGetKey(window, GLFW_KEY_TAB) == GLFW_PRESS) {
         if (!tabPressed) {
             uiMode = !uiMode;
             tabPressed = true;
-
             if (uiMode) {
                 glfwSetInputMode(window, GLFW_CURSOR, GLFW_CURSOR_NORMAL);
             } else {
                 glfwSetInputMode(window, GLFW_CURSOR, GLFW_CURSOR_DISABLED);
-                firstMouse = true; // supaya kamera tidak loncat saat kembali dari UI
+                firstMouse = true;
             }
         }
     } else {
         tabPressed = false;
     }
 
-    if (uiMode) return; // pas di mode UI, tombol WASD/P/O tidak jalan
-    float cameraSpeed = static_cast<float>(10.0 * deltaTime);
-    
+    // tombol l: nyala/matikan lampu
+    if (glfwGetKey(window, GLFW_KEY_L) == GLFW_PRESS) {
+        if (!lPressed) {
+            lightOn = !lightOn;
+            lPressed = true;
+            std::cout << "Lighting: " << (lightOn ? "ON" : "OFF") << "\n";
+        }
+    } else {
+        lPressed = false;
+    }
+
+    if (uiMode) return;
+
+    // gerak kamera wasd berbasis deltaTime
+    float cameraSpeed = 10.0f * deltaTime;
     if (glfwGetKey(window, GLFW_KEY_W) == GLFW_PRESS)
         cameraPos += cameraSpeed * cameraFront;
     if (glfwGetKey(window, GLFW_KEY_S) == GLFW_PRESS)
@@ -324,36 +403,25 @@ void processInput(GLFWwindow *window) {
     if (glfwGetKey(window, GLFW_KEY_D) == GLFW_PRESS)
         cameraPos += glm::normalize(glm::cross(cameraFront, cameraUp)) * cameraSpeed;
 
-    // batas gerak kamera
+    // batas gerak kamera agar tidak tembus tembok
     float margin = 2.0f;
     cameraPos.x = glm::clamp(cameraPos.x, -30.0f + margin, 30.0f - margin);
     cameraPos.y = glm::clamp(cameraPos.y, -11.0f + margin, 13.0f - margin);
     cameraPos.z = glm::clamp(cameraPos.z, -30.0f + margin, 30.0f - margin);
 
-    if (glfwGetKey(window, GLFW_KEY_P) == GLFW_PRESS && currMode != PERSPECTIVE)
-        currMode = PERSPECTIVE;
+    // ganti mode proyeksi (p = perspective, o = orthographic)
+    if (glfwGetKey(window, GLFW_KEY_P) == GLFW_PRESS) currMode = PERSPECTIVE;
+    if (glfwGetKey(window, GLFW_KEY_O) == GLFW_PRESS) currMode = ORTOHOGRAPHIC;
 
-    if (glfwGetKey(window, GLFW_KEY_O) == GLFW_PRESS && currMode != ORTOHOGRAPHIC)
-        currMode = ORTOHOGRAPHIC;
-    
-    if (currMode == PERSPECTIVE)
-    {
-        if (glfwGetKey(window, GLFW_KEY_UP) == GLFW_PRESS){
-            fov -= 0.05f;
-            if(fov<1.0f) fov = 1.0f;
-        }
-
-        if (glfwGetKey(window, GLFW_KEY_DOWN) == GLFW_PRESS){
-            fov += 0.05f;
-            if(fov>170.0f) fov = 170.0f;
-        }
-
+    // zoom fov dengan panah atas/bawah
+    if (currMode == PERSPECTIVE) {
+        if (glfwGetKey(window, GLFW_KEY_UP) == GLFW_PRESS)   fov = std::max(1.0f, fov - 40.0f * deltaTime);
+        if (glfwGetKey(window, GLFW_KEY_DOWN) == GLFW_PRESS) fov = std::min(170.0f, fov + 40.0f * deltaTime);
     }
-
 }
 
-void mouse_callback(GLFWwindow* windows, double xPosIn, double yPosIn)
-{
+// input mouse untuk rotasi arah pandang kamera (yaw & pitch)
+void mouse_callback(GLFWwindow* window, double xPosIn, double yPosIn) {
     if (uiMode) return;
 
     float xpos = static_cast<float>(xPosIn);
@@ -365,16 +433,14 @@ void mouse_callback(GLFWwindow* windows, double xPosIn, double yPosIn)
         firstMouse = false;
     }
 
-    float xOffset = xpos - lastX;
-    float yOffset = lastY - ypos;
-    lastX = xpos; lastY = ypos;
-
     float sensitivity = 0.1f;
-    xOffset *= sensitivity; yOffset *= sensitivity;
+    float xOffset = (xpos - lastX) * sensitivity;
+    float yOffset = (lastY - ypos) * sensitivity;
+    lastX = xpos;
+    lastY = ypos;
 
-    yaw += xOffset; pitch += yOffset;
-    if (pitch>89.0f)pitch = 89.0f;
-    if (pitch<-89.0f)pitch = -89.0f;
+    yaw += xOffset;
+    pitch = glm::clamp(pitch + yOffset, -89.0f, 89.0f); // batas pitch cegah gimbal lock
 
     glm::vec3 front;
     front.x = cos(glm::radians(yaw)) * cos(glm::radians(pitch));
@@ -419,22 +485,20 @@ int main() {
     // inisialisasi glad
     if (!gladLoadGLLoader((GLADloadproc)glfwGetProcAddress)) return -1;
 
+    // aktifkan depth test dan alpha blending (untuk png transparan)
     glEnable(GL_DEPTH_TEST);
+    glEnable(GL_BLEND);
+    glBlendFunc(GL_SRC_ALPHA, GL_ONE_MINUS_SRC_ALPHA);
 
-    unsigned int objVertexShader = glCreateShader(GL_VERTEX_SHADER);
-    glShaderSource(objVertexShader, 1, &vertexShaderSource, NULL);
-    glCompileShader(objVertexShader);
-
-    unsigned int objFragmentShader = glCreateShader(GL_FRAGMENT_SHADER);
-    glShaderSource(objFragmentShader, 1, &fragmentShaderSource, NULL);
-    glCompileShader(objFragmentShader);
-
-    unsigned int objShaderProgram = glCreateProgram();
-    glAttachShader(objShaderProgram, objVertexShader);
-    glAttachShader(objShaderProgram, objFragmentShader);
-    glLinkProgram(objShaderProgram);
-    glDeleteShader(objFragmentShader);
-    glDeleteShader(objVertexShader);
+    // buat shader program
+    unsigned int vertShader = compileShader(GL_VERTEX_SHADER, vertexShaderSource);
+    unsigned int fragShader = compileShader(GL_FRAGMENT_SHADER, fragmentShaderSource);
+    unsigned int shaderProgram = glCreateProgram();
+    glAttachShader(shaderProgram, vertShader);
+    glAttachShader(shaderProgram, fragShader);
+    glLinkProgram(shaderProgram);
+    glDeleteShader(vertShader);
+    glDeleteShader(fragShader);
 
     // geometri lantai dan langit-langit (uv repeat 8x8)
     float floorVertices[] = {
@@ -505,15 +569,24 @@ int main() {
 
     // render loop utama
     while (!glfwWindowShouldClose(window)) {
+        // hitung deltaTime + clamping anti frame spike
         float currFrame = static_cast<float>(glfwGetTime());
         deltaTime = std::min(currFrame - lastFrame, 0.05f);
         lastFrame = currFrame;
+
+        // update animasi otonom berbasis deltaTime
+        animTime      += deltaTime;
+        angleKris     += 40.0f * deltaTime;
+        angleKujang   += 32.0f * deltaTime;
+        angleKerambit += 36.0f * deltaTime;
 
         processInput(window);
 
         glClearColor(0.2f, 0.3f, 0.3f, 1.0f);
         glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
-        glUseProgram(objShaderProgram);
+        glUseProgram(shaderProgram);
+        glActiveTexture(GL_TEXTURE0);
+        glUniform1i(glGetUniformLocation(shaderProgram, "texture1"), 0);
 
         // hitung view dan projection matrix
         int fbW, fbH;
@@ -532,6 +605,14 @@ int main() {
         glUniformMatrix4fv(glGetUniformLocation(shaderProgram, "projection"), 1, GL_FALSE, glm::value_ptr(projection));
         glUniformMatrix4fv(glGetUniformLocation(shaderProgram, "view"), 1, GL_FALSE, glm::value_ptr(view));
 
+        // kirim uniform lighting
+        glUniform1i(glGetUniformLocation(shaderProgram, "lightOn"), lightOn ? 1 : 0);
+        glUniform3fv(glGetUniformLocation(shaderProgram, "lightPos"), 1, glm::value_ptr(lightPos));
+        glUniform3fv(glGetUniformLocation(shaderProgram, "lightColor"), 1, glm::value_ptr(lightColor));
+        glUniform1f(glGetUniformLocation(shaderProgram, "lightIntensity"), lightIntensity);
+        glUniform1f(glGetUniformLocation(shaderProgram, "ambientStrength"), ambientStrength);
+        glUniform3fv(glGetUniformLocation(shaderProgram, "viewPos"), 1, glm::value_ptr(cameraPos));
+
         // ukuran ruangan
         float roomHalfSize  = 30.0f;
         float floorY        = -10.0f;
@@ -544,6 +625,8 @@ int main() {
         // gambar lantai
         glm::mat4 modelF = glm::translate(glm::mat4(1.0f), glm::vec3(0.0f, floorY, 0.0f));
         modelF = glm::scale(modelF, glm::vec3(roomHalfSize, 1.0f, roomHalfSize));
+        glUniform1i(locUseVN, 0);
+        glUniform3f(locNormal, 0.0f, 1.0f, 0.0f);
         glBindTexture(GL_TEXTURE_2D, floorTexture);
         glUniformMatrix4fv(locModel, 1, GL_FALSE, glm::value_ptr(modelF));
         glBindVertexArray(floorVAO);
@@ -552,6 +635,7 @@ int main() {
         // gambar langit-langit
         glm::mat4 modelC = glm::translate(glm::mat4(1.0f), glm::vec3(0.0f, ceilY, 0.0f));
         modelC = glm::scale(modelC, glm::vec3(roomHalfSize, 1.0f, roomHalfSize));
+        glUniform3f(locNormal, 0.0f, -1.0f, 0.0f);
         glBindTexture(GL_TEXTURE_2D, ceilingTexture);
         glUniformMatrix4fv(locModel, 1, GL_FALSE, glm::value_ptr(modelC));
         glDrawArrays(GL_TRIANGLES, 0, 6);
@@ -563,6 +647,7 @@ int main() {
         modelW[2] = glm::scale(glm::rotate(glm::translate(glm::mat4(1.0f), glm::vec3(-roomHalfSize, wallCenterY, 0.0f)), glm::radians(90.0f), glm::vec3(0.0f, 1.0f, 0.0f)), glm::vec3(roomHalfSize, wallHeight, 1.0f));
         modelW[3] = glm::scale(glm::rotate(glm::translate(glm::mat4(1.0f), glm::vec3( roomHalfSize, wallCenterY, 0.0f)), glm::radians(90.0f), glm::vec3(0.0f, 1.0f, 0.0f)), glm::vec3(roomHalfSize, wallHeight, 1.0f));
 
+        glUniform3f(locNormal, 0.0f, 0.0f, 1.0f);
         glBindTexture(GL_TEXTURE_2D, wallTexture);
         glBindVertexArray(wallVAO);
         for (int i = 0; i < 4; i++) {
@@ -581,6 +666,7 @@ int main() {
         };
 
         // gambar 3 pedestal
+        glUniform1i(locUseVN, 1);
         glBindTexture(GL_TEXTURE_2D, pedestalTexture);
         for (int i = 0; i < 3; i++) {
             glm::mat4 modelPed = glm::translate(glm::mat4(1.0f), pedestalPos[i]);
@@ -589,24 +675,27 @@ int main() {
             pedestalMesh.Draw();
         }
 
-        // gambar 3 artefak pakai tekstur baja (diam, belum ada animasi deltaTime)
+        // gambar 3 artefak pakai tekstur baja
         glBindTexture(GL_TEXTURE_2D, steelTexture);
 
         // gambar kris
-        glm::mat4 modelKris = glm::translate(glm::mat4(1.0f), glm::vec3(pedestalPos[0].x, pedestalTopY + 3.0f, pedestalPos[0].z));
+        glm::mat4 modelKris = glm::translate(glm::mat4(1.0f), glm::vec3(pedestalPos[0].x, pedestalTopY + 3.0f + 0.25f * std::sin(animTime * 2.0f), pedestalPos[0].z));
+        modelKris = glm::rotate(modelKris, glm::radians(angleKris), glm::vec3(0.0f, 1.0f, 0.0f));
         modelKris = glm::rotate(modelKris, glm::radians(90.0f), glm::vec3(1.0f, 0.0f, 0.0f));
         modelKris = glm::scale(modelKris, glm::vec3(0.45f));
         glUniformMatrix4fv(locModel, 1, GL_FALSE, glm::value_ptr(modelKris));
         krisMesh.Draw();
 
         // gambar kujang
-        glm::mat4 modelKujang = glm::translate(glm::mat4(1.0f), glm::vec3(pedestalPos[1].x, pedestalTopY + 2.8f, pedestalPos[1].z));
+        glm::mat4 modelKujang = glm::translate(glm::mat4(1.0f), glm::vec3(pedestalPos[1].x, pedestalTopY + 2.8f + 0.25f * std::sin(animTime * 2.0f + 1.5f), pedestalPos[1].z));
+        modelKujang = glm::rotate(modelKujang, glm::radians(angleKujang), glm::vec3(0.0f, 1.0f, 0.0f));
         modelKujang = glm::scale(modelKujang, glm::vec3(0.85f));
         glUniformMatrix4fv(locModel, 1, GL_FALSE, glm::value_ptr(modelKujang));
         kujangMesh.Draw();
 
         // gambar kerambit
-        glm::mat4 modelKerambit = glm::translate(glm::mat4(1.0f), glm::vec3(pedestalPos[2].x, pedestalTopY + 2.3f, pedestalPos[2].z));
+        glm::mat4 modelKerambit = glm::translate(glm::mat4(1.0f), glm::vec3(pedestalPos[2].x, pedestalTopY + 2.3f + 0.25f * std::sin(animTime * 2.0f + 3.0f), pedestalPos[2].z));
+        modelKerambit = glm::rotate(modelKerambit, glm::radians(angleKerambit), glm::vec3(0.0f, 1.0f, 0.0f));
         modelKerambit = glm::scale(modelKerambit, glm::vec3(0.30f));
         glUniformMatrix4fv(locModel, 1, GL_FALSE, glm::value_ptr(modelKerambit));
         kerambitMesh.Draw();
@@ -615,6 +704,8 @@ int main() {
         float creditsHalfH = 4.5f;
         glm::mat4 modelCredits = glm::translate(glm::mat4(1.0f), glm::vec3(0.0f, 6.2f, -roomHalfSize + 0.2f));
         modelCredits = glm::scale(modelCredits, glm::vec3(creditsHalfH * (771.0f / 582.0f), creditsHalfH, 1.0f));
+        glUniform1i(locUseVN, 0);
+        glUniform3f(locNormal, 0.0f, 0.0f, 1.0f);
         glBindTexture(GL_TEXTURE_2D, creditsTexture);
         glUniformMatrix4fv(locModel, 1, GL_FALSE, glm::value_ptr(modelCredits));
         glBindVertexArray(creditsVAO);
@@ -630,13 +721,17 @@ int main() {
             ImGui::Begin("Settings");
             ImGui::SliderFloat("FOV", &fov, 1.0f, 170.0f);
             ImGui::Text("Camera Mode");
-            if (ImGui::RadioButton("Perspective", currMode == PERSPECTIVE)) {
-                currMode = PERSPECTIVE;
-            }
+            if (ImGui::RadioButton("Perspective", currMode == PERSPECTIVE)) currMode = PERSPECTIVE;
             ImGui::SameLine();
-            if (ImGui::RadioButton("Orthogonal", currMode == ORTOHOGRAPHIC)) {
-                currMode = ORTOHOGRAPHIC;
+            if (ImGui::RadioButton("Orthogonal", currMode == ORTOHOGRAPHIC)) currMode = ORTOHOGRAPHIC;
+            ImGui::Separator();
+            ImGui::Text("Lighting (tombol L)");
+            ImGui::Checkbox("Lampu ON", &lightOn);
+            ImGui::Separator();
+            if (ImGui::Checkbox("V-Sync", &vsyncOn)) {
+                glfwSwapInterval(vsyncOn ? 1 : 0);
             }
+            ImGui::Text("FPS: %.1f", ImGui::GetIO().Framerate);
             ImGui::End();
 
             ImGui::Render();
